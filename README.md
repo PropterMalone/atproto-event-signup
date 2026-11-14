@@ -87,6 +87,8 @@ Before inviting people, check the final page and complete a real Bluesky login, 
 
 Publication is disabled by default. To enable it, supply **both** `PUBLIC_EVENT_URI` (a DID-based `at://…/community.lexicon.calendar.event/<TID>` URI) and `PUBLIC_EVENT_CID` (the existing event record's dag-cbor SHA-256 CID). Verify that the record describes the intended public event before launch. This app does not publish events or discover one from the sample page. Do not configure a future event before its owner authorizes publication. Partial or malformed configuration prevents startup; unset configuration disables the Public option and rejects public saves. All six other attendance audiences remain local.
 
+Before a new public write, the app resolves the configured event through the SDK's identity resolver and fetches its current record CID. Successful lookups are cached for at most 30 seconds and concurrent lookups share one request; an expired cache is never used as a fallback. If the event lookup fails, the local choice stays saved but no new public write is attempted. Withdrawal does not depend on event lookup. The configured CID validates setup but does not silently override a failed live lookup.
+
 Saving **Public — publish attendance in my repository** explicitly requests a standard `community.lexicon.calendar.rsvp` in the attendee's own repository: Coming → `#going`, Maybe → `#interested`, Not this time → `#notgoing`. Only event URI/CID and status are exported, never artwork, labels, profile snapshots, or future-meetup preferences. Normal login requests only `atproto`. The separate authorization button requests `atproto repo:community.lexicon.calendar.rsvp`; no broad transitional scope is used. Unsupported permissions fail closed. After authorizing, save the public choice or explicitly retry; login, page reads and startup never publish existing choices.
 
 Narrowing visibility, clearing attendance, or deleting the signup saves the local change and requests removal of this app's owned public record. **Check the public RSVP status after every change.** A local save/delete can succeed while the remote update/removal remains unconfirmed. A timeout can mean a remote write is still processing and may commit later, even after a withdrawal reads the record as absent. The app keeps the possible values and a persisted unresolved-write flag; an absence read never confirms removal after an indeterminate put. Explicit retry can remove a matching record that appears later. Once a put loses its acknowledgement, even a successful later deletion leaves the status conservatively unconfirmed and preserves ownership for further retries: no arbitrary waiting period or single reconciliation proves all earlier requests have settled. Reauthorize and retry from the page; if another client changed the owned record, resolve it in the account repository instead. This app never scans, adopts, or deletes other RSVP keys. Public records and externally indexed, downloaded or retained copies cannot be made retrospectively private.
@@ -121,6 +123,10 @@ Schedule serialized daily backups and a run at the artwork deadline, even if the
 Remove artwork from downloads, print queues, physical sheets and other snapshots by the same deadline. Choose retention for attendance and contact preferences separately; artwork expiry doesn't delete them. Don't promise forensic erasure.
 
 Test a restore into a separate private directory with the matching origin/policy and both database and key. Don't overwrite a running database or mix in old WAL/SHM files. After expiry, restore only backups already scrubbed of artwork. Check access, records and a real login before reopening signups.
+
+### Acknowledgements
+
+Thanks to @sifu.tweety.fish for improvements informing link-preview compatibility, mobile profile links, and updated event references.
 
 ### Checks and known risk
 

@@ -118,7 +118,15 @@ async function loadDirectory(generation: number) {
 		for (const entry of (data.entries ?? []) as DirectoryEntry[]) {
 			const li = document.createElement("li");
 			const link = document.createElement("a");
-			link.href = `https://bsky.app/profile/${encodeURIComponent(entry.did)}`;
+			const target = /^did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9.-]+)$/.test(entry.did)
+				? entry.did
+				: /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z][a-zA-Z0-9-]*$/.test(
+							entry.handle,
+						)
+					? entry.handle
+					: null;
+			if (!target) continue;
+			link.href = `https://bsky.app/profile/${target}`;
 			link.textContent = `@${entry.handle}`;
 			link.rel = "noopener noreferrer";
 			li.append(link, ` — ${entry.attendance === "coming" ? "Coming" : "Maybe"}`);

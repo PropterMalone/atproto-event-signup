@@ -45,6 +45,42 @@ it("keeps remote withdrawal uncertainty visible after local deletion and never r
 		fetcher.mock.calls.every(([path]) => path === "/api/me" || path === "/api/directory"),
 	).toBe(true);
 });
+it("keeps valid DID colons literal in profile links and falls back only to safe handles", async () => {
+	await page();
+	const entries = [
+		{ did: "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", handle: "one.test", attendance: "coming" },
+		{ did: "did:web:example.test", handle: "two.test", attendance: "maybe" },
+		{ did: "did:plc:bad/path", handle: "fallback.test", attendance: "coming" },
+		{ did: "javascript:alert(1)", handle: "../unsafe", attendance: "coming" },
+	];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (path: string) =>
+			Response.json(
+				path === "/api/directory"
+					? { entries, incomplete: false }
+					: {
+							profile: null,
+							csrf: "",
+							response: null,
+							admin: false,
+							policy: { responseCutoff: null, buttonCutoff: null, artworkDeleteAt: null },
+						},
+			),
+		),
+	);
+	await import("./main.js");
+	await vi.waitFor(() => expect(document.querySelectorAll("#directory a")).toHaveLength(3));
+	expect(
+		Array.from(document.querySelectorAll<HTMLAnchorElement>("#directory a")).map((link) =>
+			link.getAttribute("href"),
+		),
+	).toEqual([
+		"https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa",
+		"https://bsky.app/profile/did:web:example.test",
+		"https://bsky.app/profile/fallback.test",
+	]);
+});
 it("renders signed-out event copy without collecting a response or showing operator data", async () => {
 	await page();
 	vi.stubGlobal(

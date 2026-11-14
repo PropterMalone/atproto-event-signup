@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,9 @@ const eventRef = {
 	uri: "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/community.lexicon.calendar.event/3mabc23456722",
 	cid: "bafyreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 };
+const currentEvent = vi.fn(async (_uri: string) => eventRef);
 const oauth: OAuthBoundary = {
+	currentEvent,
 	rsvp: remote,
 	metadata: { scope: "atproto" },
 	jwks: { keys: [] },
@@ -45,6 +47,7 @@ const oauth: OAuthBoundary = {
 };
 beforeEach(async () => {
 	remote.mockReset().mockResolvedValue({ ok: true });
+	currentEvent.mockReset().mockResolvedValue(eventRef);
 	directory = mkdtempSync(join(tmpdir(), "dcbsky-http-"));
 	db = new Store(join(directory, "test.sqlite"));
 	config = {
@@ -214,6 +217,69 @@ it("retains ownership when a timed-out put materializes after an absent withdraw
 		rsvp.mockRestore();
 		restore.mockRestore();
 	}
+});
+it("serves HEAD only for allowlisted public assets with GET metadata and no body", async () => {
+	writeFileSync(join(directory, "social-preview.png"), Buffer.from([137, 80, 78, 71]));
+	const get = await request("/social-preview.png");
+	const head = await request("/social-preview.png", "HEAD");
+	expect(head.status).toBe(200);
+	expect(head.headers.get("content-type")).toBe(get.headers.get("content-type"));
+	expect(head.headers.get("content-length")).toBe("4");
+	expect(await head.text()).toBe("");
+	for (const header of [
+		"content-security-policy",
+		"x-content-type-options",
+		"referrer-policy",
+		"cache-control",
+	])
+		expect(head.headers.get(header)).toBe(get.headers.get(header));
+	for (const path of [
+		"/.env",
+		"/app.sqlite",
+		"/oauth-key.json",
+		"/src/server/app.ts",
+		"/constructor",
+		"/toString",
+		"/%2e%2e/package.json",
+	])
+		expect((await request(path, "HEAD")).status).toBe(404);
+	expect((await request("/social-preview.png", "POST")).status).toBe(404);
+});
+it("uses current event CID, fails closed on lookup failure, and withdraws without lookup", async () => {
+	config.publicEvent = eventRef;
+	const updated = { ...eventRef, cid: `bafyre${"b".repeat(53)}` };
+	currentEvent.mockResolvedValueOnce(updated);
+	const cookie = await login();
+	const me = await state(cookie);
+	await request(
+		"/api/response",
+		"PUT",
+		{ attendance: "coming", button: null, visibility: "public" },
+		cookie,
+		me.csrf,
+	);
+	expect(remote.mock.calls[0]?.[2]).toMatchObject({ subject: updated });
+	const key = remote.mock.calls[0]?.[1];
+	currentEvent.mockRejectedValue(Error("unavailable"));
+	const failed = await request(
+		"/api/response",
+		"PUT",
+		{ attendance: "maybe", button: null, visibility: "public" },
+		cookie,
+		me.csrf,
+	);
+	expect((await failed.json()).publication.status).toBe("uncertain");
+	expect(remote).toHaveBeenCalledTimes(1);
+	const calls = currentEvent.mock.calls.length;
+	await request(
+		"/api/visibility",
+		"PUT",
+		{ visibility: "private", expectedVersion: (await state(cookie)).responseVersion },
+		cookie,
+		me.csrf,
+	);
+	expect(currentEvent).toHaveBeenCalledTimes(calls);
+	expect(remote).toHaveBeenLastCalledWith("did:plc:alice", key, null);
 });
 it("publishes only explicit public mutations and withdraws the same owned record", async () => {
 	config.publicEvent = eventRef;

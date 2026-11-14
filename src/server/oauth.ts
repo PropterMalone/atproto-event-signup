@@ -7,8 +7,10 @@ import {
 	type NodeSavedState,
 } from "@atproto/oauth-client-node";
 import type { Profile } from "../shared/types.js";
+import { createEventRefResolver } from "./event-ref.js";
 import { avatarSnapshot, boundedBytes, createSdkFetch, safeFetch } from "./network.js";
 import { safeHandle } from "./policy.js";
+import type { EventReference } from "./publication.js";
 import {
 	type PublicationResult,
 	type PublicRsvp,
@@ -19,6 +21,7 @@ import type { Store } from "./store.js";
 export interface OAuthBoundary {
 	metadata: unknown;
 	jwks: unknown;
+	currentEvent?(uri: string): Promise<EventReference | null>;
 	authorize(handle: string, binding: string, publicAttendance?: boolean): Promise<URL>;
 	rsvp?(did: string, rkey: string, record: PublicRsvp | null): Promise<PublicationResult>;
 	complete(params: URLSearchParams): Promise<{ profile: Profile; binding: string | null }>;
@@ -77,6 +80,10 @@ export async function createOAuth(
 		stateStore: db.oauthStore<NodeSavedState>("state", 600000),
 		sessionStore: db.oauthStore<NodeSavedSession>("tokens", 86400000),
 	});
+	const currentEvent = createEventRefResolver({
+		resolveIdentity: (did, signal) =>
+			client.identityResolver.resolve(did, { signal, noCache: true }),
+	});
 	const publicKey = key.publicJwk as Record<string, unknown> | undefined;
 	if (!publicKey) throw new Error("Missing OAuth public key");
 	const jwk = Object.fromEntries(
@@ -96,6 +103,7 @@ export async function createOAuth(
 		}
 	}
 	return {
+		currentEvent,
 		metadata: client.clientMetadata,
 		jwks: { keys: [jwk] },
 		rsvp: async (did, rkey, record) => {

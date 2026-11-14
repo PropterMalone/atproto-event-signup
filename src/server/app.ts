@@ -84,7 +84,7 @@ export function createApp(db: Store, oauth: OAuthBoundary, config: AppConfig) {
 	async function syncPublication(did: string, explicitlyPublic: boolean) {
 		const row = db.get(did);
 		const previous = db.publication(did);
-		const desired =
+		let desired =
 			(explicitlyPublic || !!previous) &&
 			row?.visibility === "public" &&
 			row.attendance &&
@@ -103,6 +103,21 @@ export function createApp(db: Store, oauth: OAuthBoundary, config: AppConfig) {
 				409,
 				"Event changed; withdraw the previous public RSVP before changing event configuration.",
 			);
+		if (desired) {
+			const revision = db.version(did);
+			let fresh: EventReference | null = null;
+			try {
+				fresh = (await oauth.currentEvent?.(desired.subject.uri)) ?? null;
+			} catch {
+				/* A failed lookup cannot authorize a new publication against stale metadata. */
+			}
+			if (!fresh || fresh.uri !== desired.subject.uri || db.version(did) !== revision) {
+				publication.status = "uncertain";
+				db.setPublication(did, publication);
+				return { status: publication.status };
+			}
+			desired = { ...desired, subject: fresh };
+		}
 		if (
 			desired &&
 			!publication.records.some((record) => JSON.stringify(record) === JSON.stringify(desired))
@@ -563,10 +578,13 @@ export function createApp(db: Store, oauth: OAuthBoundary, config: AppConfig) {
 					type: "application/manifest+json; charset=utf-8",
 				},
 			};
-			const asset = publicAssets[url.pathname];
-			if (method === "GET" && asset) {
+			const asset = Object.hasOwn(publicAssets, url.pathname)
+				? publicAssets[url.pathname]
+				: undefined;
+			if ((method === "GET" || method === "HEAD") && asset) {
 				const content = await readFile(join(config.publicDirectory, asset.file));
-				return send(200, content, asset.type);
+				res.setHeader("Content-Length", String(content.byteLength));
+				return send(200, method === "HEAD" ? "" : content, asset.type);
 			}
 			return send(404, { error: "Not found" });
 		} catch (error) {
